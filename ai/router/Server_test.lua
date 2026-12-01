@@ -533,6 +533,38 @@ function test.exceptions_release_slots_and_do_not_leak_details(t)
 end
 
 ---@param t testing.T
+function test.admin_handler_crash_returns_explicit_error(t)
+	local stack = startStack()
+	stack.server.admin_handler = function() error("SECRET-ADMIN-PAGE") end
+	local response = request(t, stack, "/")
+	t:eq(response.status, 500)
+	t:eq(response.body:find("Something went wrong", 1, true) ~= nil, true)
+	t:eq(response.body:find("SECRET", 1, true), nil)
+	stack.server.admin_handler = function() error("SECRET-OVERVIEW") end
+	response = request(t, stack, "/overview/data")
+	t:eq(response.status, 500)
+	t:eq(response.body:find("Internal server error", 1, true) ~= nil, true)
+	t:eq(response.body:find("SECRET", 1, true), nil)
+	stack.server.admin_handler = function() return false end
+	response = request(t, stack, "/v1/models", nil, TOKEN)
+	t:eq(response.status, 200)
+	stack.server:stop()
+	stack.storage:close()
+end
+
+---@param t testing.T
+function test.chat_handler_crash_returns_explicit_error(t)
+	local stack = startStack()
+	stack.server.chat_handler = function() error("SECRET-CHAT-PAGE") end
+	local response = request(t, stack, "/chat")
+	t:eq(response.status, 500)
+	t:eq(response.body:find("Something went wrong", 1, true) ~= nil, true)
+	t:eq(response.body:find("SECRET", 1, true), nil)
+	stack.server:stop()
+	stack.storage:close()
+end
+
+---@param t testing.T
 function test.authentication_errors_do_not_cool_down_and_are_counted(t)
 	local bad = fakeProvider({provider_error = {status = 401, message = "unauthorized", type = "authentication_error", code = "unauthorized"}})
 	local good = fakeProvider({message = ok_message})

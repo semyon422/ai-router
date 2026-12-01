@@ -98,6 +98,37 @@ function Server:logRequest(ip, user, method, path, status, duration)
 		))
 end
 
+---@param handler fun(req: web.Request, res: web.Response, ip: string): boolean?
+---@param req web.Request
+---@param res web.Response
+---@param ip string
+---@return boolean done -- true if the request was handled (including after a crash)
+local function invokeWebHandler(server, handler, req, res, ip)
+	local ok, handled = pcall(handler, req, res, ip)
+	if ok then return handled == true end
+	local path = req.uri:match("^[^?]+") or req.uri
+	server.logger(("web handler crashed: path=%s: %s"):format(sanitizeLogValue(path),
+		sanitizeLogValue(tostring(handled))))
+	if not res.headers_sent then
+		if path == "/overview/data" then
+			local body = json.encode({error = "Internal server error."})
+			res.status = 500
+			res.headers:set("Content-Type", "application/json; charset=utf-8")
+			res.headers:set("Cache-Control", "no-store")
+			res:set_length(#body)
+			res:send(body)
+		else
+			local html = [[<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Error</title></head><body><h1>Something went wrong</h1><p>The request failed. You can try again later.</p></body></html>]]
+			res.status = 500
+			res.headers:set("Content-Type", "text/html; charset=utf-8")
+			res.headers:set("Cache-Control", "no-store")
+			res:set_length(#html)
+			res:send(html)
+		end
+	end
+	return true
+end
+
 ---@param req web.Request
 ---@param res web.Response
 ---@param ip string
@@ -107,8 +138,8 @@ function Server:handle(req, res, ip)
 		self.mcp_server:handleHttp(req, res, ip, 0)
 		return
 	end
-	if self.admin_handler and self.admin_handler(req, res) then return end
-	if self.chat_handler and self.chat_handler(req, res, ip) then return end
+	if self.admin_handler and invokeWebHandler(self, self.admin_handler, req, res, ip) then return end
+	if self.chat_handler and invokeWebHandler(self, self.chat_handler, req, res, ip) then return end
 	local metrics = RequestMetrics(self.get_time)
 	if path ~= "/v1/models" and path ~= "/v1/chat/completions" and path ~= "/v1/responses" then
 		ResponseWriter.sendError(res, 404, "route not found", "invalid_request_error", "not_found")
