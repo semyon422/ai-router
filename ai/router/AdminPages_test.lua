@@ -827,6 +827,19 @@ function test.request_detail_previews_are_bounded_and_eviction_and_role_changes_
 	stack:close()
 end
 
+---@param t testing.T
+function test.request_detail_page_renders_empty_bodies(t)
+	local stack = Stack()
+	local owner = stack.users:create("owner-empty", os.time())
+	local cookie = login(t, stack)
+	local id = detailedRequest(stack, owner, "")
+	local response = request(t, stack, "GET", "/requests/" .. id, nil, cookie)
+	t:eq(response.status, 200)
+	t:assert(response.body:find("0 saved bytes / 0 observed bytes", 1, true))
+	t:assert(response.body:find("data-side=\"request\"", 1, true))
+	stack:close()
+end
+
 function test.request_reader_exposes_protocol_flags_and_keeps_original_views(t)
 	local stack = Stack()
 	local owner = stack.users:create("reader-owner", os.time())

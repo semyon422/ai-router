@@ -149,11 +149,14 @@ function RequestLogsRepo:getDetails(id, user_id)
 		WHERE d.request_id = router_request_logs.id AND d.request_id = ?]] .. owner, values)[1]
 	if not row then return end
 	for _, key in ipairs({"request_bytes", "response_bytes", "request_saved_bytes", "response_saved_bytes", "http_status"}) do
-		row[key] = assert(tonumber(row[key]))
+		row[key] = tonumber(row[key]) or 0
 	end
 	for _, key in ipairs({"request_truncated", "response_truncated", "response_complete", "capture_failed"}) do
 		row[key] = row[key] == 1
 	end
+	-- Bodies stored as empty strings return NULL previews in SQLite; keep them string-safe.
+	row.request_preview = row.request_preview or ""
+	row.response_preview = row.response_preview or ""
 	return row
 end
 
