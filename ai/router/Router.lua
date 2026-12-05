@@ -26,9 +26,7 @@ end
 function Router:resolveModel(public_model)
 	local target = self.state.alias_models[public_model] or public_model
 	if not self.state.concrete_models[target] then return end
-	local redirected = self.state.cross_channel_redirects[target]
-	if redirected and not self.state.public_models[target] then return end
-	return redirected or target
+	return self.state.cross_channel_redirects[target] or target
 end
 
 ---@param public_model string

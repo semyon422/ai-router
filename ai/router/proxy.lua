@@ -34,7 +34,6 @@ local LjsqliteDatabase = require("rdb.db.LjsqliteDatabase")
 ---@field network_path string?
 ---@field tls_cafile string?
 ---@field model_prices {[string]: ai.router.ModelPrice}?
----@field cross_channel_redirects {[string]: string}?
 ---@field upstream_timeout number?
 ---@field client_timeout number?
 ---@field max_body_size integer?
@@ -177,7 +176,6 @@ local server = Server({
 	usage_repo = usage_repo,
 	monitor = monitor,
 	provider_factory = providerFactory,
-	cross_channel_redirects = config.cross_channel_redirects,
 	logger = print,
 	client_timeout = config.client_timeout,
 	max_body_size = config.max_body_size,

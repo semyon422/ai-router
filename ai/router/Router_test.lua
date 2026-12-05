@@ -161,10 +161,9 @@ function test.cross_channel_redirect_preserves_public_names_and_applies_target_r
 	local from = subRow(1, "old", {"one", "two"})
 	local to = subRow(2, "new", {"org/model"})
 	to.config.model_redirects = {["org/model"] = "effective"}
-	local redirects = {["old/one"] = "new/org/model", ["old/two"] = "new/org/model"}
-	local aliases = {alias("fast", "old/one")}
+	local models = {alias("fast", "old/one"), alias("old/one", "new/org/model"), alias("old/two", "new/org/model")}
 	local rows = {from, to}
-	local state, errors = Catalog.fromRows(rows, aliases, redirects)
+	local state, errors = Catalog.fromRows(rows, models)
 	t:tdeq(errors, {})
 	t:tdeq(state.public_models, {["old/one"] = true, ["old/two"] = true, ["new/org/model"] = true, fast = true})
 	local router = Router({state = state})
@@ -176,16 +175,17 @@ function test.cross_channel_redirect_preserves_public_names_and_applies_target_r
 	end
 
 	to.enabled = false
-	state, errors = Catalog.fromRows(rows, aliases, redirects)
+	state, errors = Catalog.fromRows(rows, models)
 	t:tdeq(errors, {})
 	t:eq(state.public_models["old/one"], true)
 	t:eq(Router({state = state}):resolve("old/one"), nil)
 
 	from.enabled, to.enabled = false, true
-	state, errors = Catalog.fromRows(rows, aliases, redirects)
+	state, errors = Catalog.fromRows(rows, models)
 	t:tdeq(errors, {})
-	t:eq(state.public_models["old/one"], nil)
-	t:eq(Router({state = state}):resolve("fast"), nil)
+	t:eq(state.public_models["old/one"], true)
+	t:eq(Router({state = state}):resolve("old/one").channel.name, "new")
+	t:eq(Router({state = state}):resolve("fast").channel.name, "new")
 end
 
 ---@param t testing.T
@@ -193,13 +193,12 @@ function test.cross_channel_redirect_rejects_bad_endpoints_and_chains(t)
 	local native = subRow(3, "native", {"m"})
 	native.kind, native.config = "openai", {models = {"m"}}
 	local rows = {subRow(1, "a", {"m", "n"}), subRow(2, "b", {"m", "n"}), native}
-	for _, redirects in ipairs({false, {"b/m"}, {["a/m"] = true}, {["missing/m"] = "b/m"},
-		{["a/m"] = "b/missing"}, {["a/m"] = "fast"}, {["a/m"] = "a/m"}, {["a/m"] = "a/n"},
-		{["a/m"] = "native/m"}, {["a/m"] = "b/m", ["b/m"] = "a/n"},
-		{["a/m"] = "b/m", ["b/m"] = "a/m"},
+	for _, redirects in ipairs({{alias("missing/m", "b/m")}, {alias("a/m", "b/missing")},
+		{alias("a/m", "fast")}, {alias("a/m", "a/m")}, {alias("a/m", "a/n")}, {alias("a/m", "native/m")},
+		{alias("a/m", "b/m"), alias("b/m", "a/n")}, {alias("a/m", "b/m"), alias("b/m", "a/m")},
 	}) do
-		---@cast redirects {[string]: string}
-		local _, errors = Catalog.fromRows(rows, {alias("fast", "b/m")}, redirects)
+		table.insert(redirects, alias("fast", "b/m"))
+		local _, errors = Catalog.fromRows(rows, redirects)
 		t:assert(#errors > 0)
 	end
 end

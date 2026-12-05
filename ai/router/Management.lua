@@ -90,6 +90,7 @@ local Management = class()
 ---@field channels ai.router.PublicChannel[]|ai.router.ManagementChannelStatus[]?
 ---@field public_models string[]?
 ---@field aliases ai.router.ModelRow[]?
+---@field redirects ai.router.ModelRow[]?
 ---@field now integer?
 ---@field catalog_reload_pending boolean?
 ---@field hours integer?
@@ -169,8 +170,8 @@ end
 
 ---@param channels ai.router.ChannelRow[]
 ---@param models ai.router.ModelRow[]
-function Management:validateCatalog(channels, models)
-	local _, errors = Catalog.fromRows(channels, models, self.server.inference.cross_channel_redirects)
+local function validateCatalog(channels, models)
+	local _, errors = Catalog.fromRows(channels, models)
 	-- Catalog diagnostics may contain operator-supplied values; never reflect them.
 	check(#errors == 0, "Invalid catalog: check channel config, limits, redirects, and alias targets.")
 end
@@ -234,13 +235,17 @@ function Management:listChannels()
 	return {channels = rows}
 end
 
----@return {public_models: string[], aliases: ai.router.ModelRow[]}
+---@return {public_models: string[], aliases: ai.router.ModelRow[], redirects: ai.router.ModelRow[]}
 function Management:listModels()
 	---@type string[]
 	local names = json.array({})
 	for name in pairs(self.server.inference.router.state.public_models) do table.insert(names, name) end
 	table.sort(names)
-	return {public_models = names, aliases = json.array(self.models_repo:list())}
+	local aliases, redirects = json.array({}), json.array({})
+	for _, row in ipairs(self.models_repo:list()) do
+		table.insert(row.name:find("/", 1, true) and redirects or aliases, row)
+	end
+	return {public_models = names, aliases = aliases, redirects = redirects}
 end
 
 ---@return {now: integer, channels: ai.router.ManagementChannelStatus[], catalog_reload_pending: boolean}
@@ -349,7 +354,7 @@ function Management:saveChannel(args)
 	check(row.kind and row.config, "Creating a channel requires name, kind, and config.")
 	local duplicate = self.channels_repo:findByName(row.name)
 	check(not duplicate or duplicate.id == args.id, "Channel name already exists.")
-	self:validateCatalog(replace(self.channels_repo:list(), args.id, row), self.models_repo:list())
+	validateCatalog(replace(self.channels_repo:list(), args.id, row), self.models_repo:list())
 	local saved
 	if existing then
 		saved = self.channels_repo:update(args.id, row, self.get_time())
@@ -368,7 +373,7 @@ end
 ---@return {deleted_id: integer}
 function Management:deleteChannel(args)
 	self:editableChannel(args.id)
-	self:validateCatalog(replace(self.channels_repo:list(), args.id), self.models_repo:list())
+	validateCatalog(replace(self.channels_repo:list(), args.id), self.models_repo:list())
 	self.channels_repo:delete(args.id)
 	self.oauth_repo:delete(args.id)
 	return {deleted_id = args.id}
@@ -382,10 +387,10 @@ function Management:saveModel(args)
 	local row = {id = args.id or -1, name = args.name or (existing and existing.name),
 		target = args.target or (existing and existing.target), description = args.description or (existing and existing.description),
 		created_at = self.get_time(), updated_at = self.get_time()}
-	check(row.name and row.target, "Creating an alias requires name and target.")
+	check(row.name and row.target, "Creating an alias or redirect requires name and target.")
 	local duplicate = self.models_repo:findByName(row.name)
 	check(not duplicate or duplicate.id == args.id, "Model name already exists.")
-	self:validateCatalog(self.channels_repo:list(), replace(self.models_repo:list(), args.id, row))
+	validateCatalog(self.channels_repo:list(), replace(self.models_repo:list(), args.id, row))
 	local saved = existing and self.models_repo:update(args.id, row, self.get_time())
 		or self.models_repo:create(row.name, row.target, row.description, self.get_time())
 	return {model = saved}

@@ -101,7 +101,7 @@ end
 ---@field providers_by_name {[string]: test.FakeProvider}
 ---@field user ai.router.UserRow
 
----@param opts {providers: {[string]: test.FakeProvider}, cross_channel_redirects: {[string]: string}?}?
+---@param opts {providers: {[string]: test.FakeProvider}}?
 ---@return test.Stack
 local function startStack(opts)
 	local storage = RouterDatabase(LjsqliteDatabase())
@@ -128,7 +128,6 @@ local function startStack(opts)
 		usage_repo = usage_repo,
 		monitor = monitor,
 		logger = function() end,
-		cross_channel_redirects = opts and opts.cross_channel_redirects,
 		provider_factory = function(channel)
 			return providers_by_name[channel.name]
 		end,
@@ -1332,8 +1331,10 @@ function test.cross_channel_redirect_keeps_grants_and_accounts_on_target(t)
 	local from, to = "zai-1/glm-5.3", "openai-1/glm-5.3"
 	local old = fakeProvider({message = ok_message})
 	local target = fakeProvider({message = ok_message})
-	local stack = startStack({providers = {["zai-1"] = old, ["openai-1"] = target},
-		cross_channel_redirects = {[from] = to}})
+	local stack = startStack({providers = {["zai-1"] = old, ["openai-1"] = target}})
+	stack.models:create(from, to, nil, 1000)
+	stack.channels:update(1, {enabled = false}, 1001)
+	stack.server:reload(stack.channels:list(), stack.models:list())
 	stack.users:setGrants(stack.user.id, {from})
 	local response = request(t, stack, "/v1/models", nil, TOKEN)
 	t:eq(response.status, 200)
@@ -1355,6 +1356,8 @@ function test.cross_channel_redirect_keeps_grants_and_accounts_on_target(t)
 
 	local management = Management({users_repo = stack.users, channels_repo = stack.channels,
 		models_repo = stack.models, usage_repo = stack.usage_repo, monitor = stack.monitor, server = stack.server})
+	stack.channels:update(1, {enabled = true}, 1002)
+	stack.server:reload(stack.channels:list(), stack.models:list())
 	t:eq(management:testChannel({id = 1, model = "glm-5.3"}).probe.ok, true)
 	t:eq(old.complete_count, 1)
 	t:eq(target.complete_count, 1)

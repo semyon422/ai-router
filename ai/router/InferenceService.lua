@@ -28,7 +28,6 @@ local sendResponseEvent = ResponseWriter.sendResponseEvent
 ---@field providers {[integer]: ai.router.ProviderMethods}
 ---@field provider_factory fun(channel: ai.router.ChannelRow): ai.router.ProviderMethods?
 ---@field catalog_errors string[]
----@field cross_channel_redirects {[string]: string}?
 ---@field logger fun(line: string)
 ---@field get_time fun(): number
 ---@field max_body_size integer
@@ -51,7 +50,6 @@ InferenceService.max_requests_per_minute = 120
 ---@field fetchUsage (fun(self: ai.router.ProviderMethods): table?, string?, ai.router.UsageFetchError?)?
 
 ---@class ai.router.InferenceServiceOptions
----@field cross_channel_redirects {[string]: string}?
 ---@field users_repo ai.router.UsersRepo
 ---@field usage_repo ai.router.UsageRepo
 ---@field monitor ai.router.UsageMonitor
@@ -70,7 +68,6 @@ function InferenceService:new(options)
 	self.usage_repo = options.usage_repo
 	self.monitor = options.monitor
 	self.provider_factory = options.provider_factory
-	self.cross_channel_redirects = options.cross_channel_redirects
 	self.logger = options.logger or print
 	assert(type(options.get_time) == "function", "get_time is required")
 	self.get_time = options.get_time
@@ -93,7 +90,7 @@ end
 ---@param channel_rows ai.router.ChannelRow[]
 ---@param model_rows ai.router.ModelRow[]
 function InferenceService:reload(channel_rows, model_rows)
-	local state, errors = Catalog.fromRows(channel_rows, model_rows, self.cross_channel_redirects)
+	local state, errors = Catalog.fromRows(channel_rows, model_rows)
 	self.catalog_errors = errors
 	assert(#errors == 0, "invalid router catalog:\n" .. table.concat(errors, "\n"))
 	local router = Router({state = state})

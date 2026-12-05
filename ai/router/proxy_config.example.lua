@@ -11,8 +11,6 @@ return {
 	-- Upstream model prices, USD per million tokens; omitted models cost 0.
 	-- Keys are upstream model names (after per-channel redirects).
 	model_prices = {},
-	-- Optional qualified source → qualified target on another channel (same API protocol).
-	cross_channel_redirects = {},
 	upstream_timeout = 300,
 	client_timeout = 300,
 	max_body_size = 16 * 1024 * 1024,

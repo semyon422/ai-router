@@ -40,7 +40,6 @@ function Server:new(options)
 	self.inference = InferenceService({
 		users_repo = options.users_repo, usage_repo = options.usage_repo,
 		monitor = options.monitor, provider_factory = options.provider_factory,
-		cross_channel_redirects = options.cross_channel_redirects,
 		-- Keep one clock/logger for HTTP and execution, including test overrides.
 		get_time = function() return self.get_time() end,
 		logger = function(line) self.logger(line) end,

@@ -70,7 +70,8 @@ local login = object({status = login_status, verification_url = text, user_code 
 local results = {
 	listUsers = object({users = array(user)}, {"users"}),
 	listChannels = object({channels = array(channel)}, {"channels"}),
-	listModels = object({public_models = strings, aliases = array(model)}, {"public_models", "aliases"}),
+	listModels = object({public_models = strings, aliases = array(model), redirects = array(model)},
+		{"public_models", "aliases", "redirects"}),
 	status = object({now = integer, channels = array(status), catalog_reload_pending = flag},
 		{"now", "channels", "catalog_reload_pending"}),
 	usage = object({hours = {type = "integer", enum = {24, 168}}, rows = array(usage)}, {"hours", "rows"}),

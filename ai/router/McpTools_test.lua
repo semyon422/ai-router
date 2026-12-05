@@ -172,6 +172,40 @@ function test.catalog_validation_redaction_and_patching(t)
 end
 
 ---@param t testing.T
+function test.cross_channel_redirect_mcp_lifecycle(t)
+	local stack = Stack()
+	run(t, stack, function(client)
+		local legacy = call(client, "save_channel", {name = "legacy", kind = "openai_compat", enabled = false,
+			config = {base_url = "http://localhost/v1", models = {"old"}}}).channel
+		local target = call(client, "save_channel", {name = "target", kind = "openai_compat",
+			config = {base_url = "http://localhost/v1", models = {"first", "second"}}}).channel
+		local saved = call(client, "save_model", {name = "legacy/old", target = "target/first"})
+		t:tdeq(saved.operation, {persistence = "committed", reload = "applied"})
+		local redirect = saved.model
+		t:eq(stack.models:get(redirect.id).target, "target/first")
+		local listed = call(client, "list_models")
+		t:eq(#listed.aliases, 0)
+		t:eq(listed.redirects[1].id, redirect.id)
+		t:tdeq(listed.public_models, {"legacy/old", "target/first", "target/second"})
+		t:eq(stack.server.inference.router:resolve("legacy/old").model, "first")
+
+		call(client, "save_model", {id = redirect.id, target = "target/second"})
+		call(client, "reload_catalog", {})
+		t:eq(stack.server.inference.router:resolve("legacy/old").model, "second")
+		for _, id in ipairs({legacy.id, target.id}) do
+			local rejected = assert(client:callTool("router_delete_channel", {id = id}))
+			t:eq(rejected.isError, true)
+		end
+		call(client, "delete_model", {id = redirect.id})
+		t:eq(stack.server.inference.router:resolve("legacy/old"), nil)
+		t:eq(#call(client, "list_models").redirects, 0)
+		call(client, "save_channel", {id = legacy.id, enabled = true})
+		t:eq(stack.server.inference.router:resolve("legacy/old").channel.name, "legacy")
+	end)
+	stack:close()
+end
+
+---@param t testing.T
 function test.committed_catalog_reload_failure_and_retry(t)
 	local stack = Stack()
 	run(t, stack, function(client)

@@ -7,6 +7,4 @@ return {
 	db_path = "/router-state/router.db",
 	network_path = "/router-state/network.lua",
 	tls_cafile = "resources/certs/cacert.pem",
-	-- Optional qualified source → qualified target on another channel (same API protocol).
-	cross_channel_redirects = {},
 }

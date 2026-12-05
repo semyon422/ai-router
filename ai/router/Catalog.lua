@@ -16,7 +16,7 @@
 ---@field alias_models {[string]: string} aliases to concrete model names
 ---@field cross_channel_redirects {[string]: string} qualified source to qualified target
 ---@field concrete_models {[string]: boolean} union of every channel's models, including disabled
----@field public_models {[string]: boolean} aliases plus enabled channels' models
+---@field public_models {[string]: boolean} aliases, redirect sources, and enabled channels' models
 
 -- Builds the routing state from repository rows and validates it deeply.
 -- Management saves call this before persisting; the runtime asserts a clean build.
@@ -84,24 +84,23 @@ end
 ---@param value any
 ---@param label string
 ---@param errors string[]
----@param field string
 ---@return {[string]: string}?
-local function checkRedirects(value, label, errors, field)
+local function checkRedirects(value, label, errors)
 	if value == nil then return {} end
 	if not isPlainObject(value) then
-		fail(label, errors, field .. " must be an object")
+		fail(label, errors, "model_redirects must be an object")
 		return nil
 	end
 	---@type {[string]: string}
 	local redirects = {}
 	---@cast value {[string]: any}
 	for source, target in pairs(value) do
-		if type(source) ~= "string" or #source == 0 or type(target) ~= "string" or #target == 0 then
-			fail(label, errors, field .. " must map non-empty model names to non-empty model names")
+		if type(source) ~= "string" or type(target) ~= "string" or #target == 0 then
+			fail(label, errors, "model_redirects must map model names to non-empty model names")
 			return nil
 		end
 		if source == target then
-			fail(label, errors, field .. " must not map a model to itself: " .. source)
+			fail(label, errors, "model_redirects must not map a model to itself: " .. source)
 			return nil
 		end
 		redirects[source] = target
@@ -145,7 +144,7 @@ local function buildChannel(row, errors)
 		state.models[model] = true
 	end
 
-	local redirects = checkRedirects(config.model_redirects, label, errors, "model_redirects")
+	local redirects = checkRedirects(config.model_redirects, label, errors)
 	if not redirects then return nil end
 	for source in pairs(redirects) do
 		if not state.models[source] then
@@ -292,40 +291,11 @@ local default_usage_source = {
 	openai_compat = "local",
 }
 
----@param redirects {[string]: string}?
----@param owners {[string]: ai.router.ChannelState}
----@param errors string[]
----@return {[string]: string}
-local function checkCrossChannelRedirects(redirects, owners, errors)
-	local label = "cross_channel_redirects"
-	local configured = checkRedirects(redirects, label, errors, label)
-	local valid = {}
-	if not configured then return valid end
-	for source, target in pairs(configured) do
-		local from, to = owners[source], owners[target]
-		if not from then
-			fail(label, errors, "source is not a configured channel/model: " .. source)
-		elseif not to then
-			fail(label, errors, "target is not a configured channel/model: " .. target)
-		elseif from == to then
-			fail(label, errors, "source and target must be on different channels: " .. source)
-		elseif (from.kind == "openai") ~= (to.kind == "openai") then
-			fail(label, errors, "source and target must use the same protocol: " .. source)
-		elseif configured[target] then
-			fail(label, errors, "chains and cycles are not supported: " .. source)
-		else
-			valid[source] = target
-		end
-	end
-	return valid
-end
-
 ---@param channel_rows ai.router.ChannelRow[]
 ---@param model_rows ai.router.ModelRow[]
----@param cross_channel_redirects {[string]: string}?
 ---@return ai.router.CatalogState state
 ---@return string[] errors
-function Catalog.fromRows(channel_rows, model_rows, cross_channel_redirects)
+function Catalog.fromRows(channel_rows, model_rows)
 	---@type string[]
 	local errors = {}
 	---@type ai.router.CatalogState
@@ -356,33 +326,36 @@ function Catalog.fromRows(channel_rows, model_rows, cross_channel_redirects)
 		end
 	end
 
-	state.cross_channel_redirects = checkCrossChannelRedirects(cross_channel_redirects, owners, errors)
-
-	-- Alias names are collected first so target validation also catches aliases
-	-- defined later in the list.
+	-- Qualified custom names are redirects; collect them first so validation
+	-- can detect redirect chains regardless of row order.
 	---@type {[string]: boolean}
-	local alias_names = {}
+	local redirect_names = {}
 	for _, row in ipairs(model_rows) do
-		alias_names[row.name] = true
+		if row.name:find("/", 1, true) then redirect_names[row.name] = true end
 	end
 
 	for _, row in ipairs(model_rows) do
-		local label = "model " .. row.name
-		if row.name:find("/", 1, true) then
-			fail(label, errors, "alias name must not contain a slash")
-		elseif state.concrete_models[row.name] then
-			fail(label, errors, "alias must not shadow a concrete model name")
+		local name, target = row.name, row.target
+		local label = "model " .. name
+		local redirect = redirect_names[name]
+		if #name < 1 or #name > (redirect and 193 or 128) then
+			fail(label, errors, "invalid model name length")
+		elseif type(target) ~= "string" or #target > 193 or not owners[target] then
+			fail(label, errors, "target must be a configured channel/model")
+		elseif not redirect then
+			state.alias_models[name] = target
+			state.public_models[name] = true
+		elseif not owners[name] then
+			fail(label, errors, "redirect source must be a configured channel/model")
+		elseif owners[name] == owners[target] then
+			fail(label, errors, "redirect source and target must be on different channels")
+		elseif (owners[name].kind == "openai") ~= (owners[target].kind == "openai") then
+			fail(label, errors, "redirect source and target must use the same protocol")
+		elseif redirect_names[target] then
+			fail(label, errors, "redirect chains and cycles are not supported")
 		else
-			if type(row.target) ~= "string" or #row.target < 1 or #row.target > 193 then
-				fail(label, errors, "alias target must be a 1-193 character channel/model name")
-			elseif alias_names[row.target] then
-				fail(label, errors, "alias target must not reference a custom model: " .. row.target)
-			elseif not state.concrete_models[row.target] then
-				fail(label, errors, "alias target is not served by any channel: " .. row.target)
-			else
-				state.alias_models[row.name] = row.target
-				state.public_models[row.name] = true
-			end
+			state.cross_channel_redirects[name] = target
+			state.public_models[name] = true
 		end
 	end
 

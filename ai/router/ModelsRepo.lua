@@ -8,8 +8,8 @@ local class = require("class")
 ---@field created_at integer
 ---@field updated_at integer
 
--- Simple aliases to concrete catalog models (served by some channel); that cross-table
--- check lives in ai.router.Catalog.
+-- Aliases and cross-channel redirects share rows. A qualified name is a
+-- redirect source; cross-table validation lives in ai.router.Catalog.
 ---@class ai.router.ModelsRepo
 ---@operator call: ai.router.ModelsRepo
 ---@field models rdb.Models
@@ -17,16 +17,20 @@ local ModelsRepo = class()
 
 ---@param name string
 local function assertName(name)
-	assert(type(name) == "string" and #name >= 1 and #name <= 128, "model name must be 1-128 characters")
-	assert(not name:find("/", 1, true), "alias name must not contain a slash")
+	assert(type(name) == "string" and #name >= 1, "model name is required")
+	if name:find("/", 1, true) then
+		assert(#name <= 193 and name:match("^[^/]+/.+$"), "redirect source must be a channel/model name")
+	else
+		assert(#name <= 128, "alias name must be at most 128 characters")
+	end
 end
 
 ---@param name string
 ---@param target string
 local function assertTarget(name, target)
 	assert(type(target) == "string" and #target <= 193 and target:match("^[^/]+/.+$"),
-		"alias target must be a channel/model name")
-	assert(target ~= name, "alias must not reference itself")
+		"target must be a channel/model name")
+	assert(target ~= name, "model must not reference itself")
 end
 
 ---@param models rdb.Models
