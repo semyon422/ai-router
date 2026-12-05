@@ -156,4 +156,52 @@ function test.catalog_accepts_maximum_qualified_target_length(t)
 	t:eq(Router({state = state}):resolve("fast").model, model)
 end
 
+---@param t testing.T
+function test.cross_channel_redirect_preserves_public_names_and_applies_target_rename(t)
+	local from = subRow(1, "old", {"one", "two"})
+	local to = subRow(2, "new", {"org/model"})
+	to.config.model_redirects = {["org/model"] = "effective"}
+	local redirects = {["old/one"] = "new/org/model", ["old/two"] = "new/org/model"}
+	local aliases = {alias("fast", "old/one")}
+	local rows = {from, to}
+	local state, errors = Catalog.fromRows(rows, aliases, redirects)
+	t:tdeq(errors, {})
+	t:tdeq(state.public_models, {["old/one"] = true, ["old/two"] = true, ["new/org/model"] = true, fast = true})
+	local router = Router({state = state})
+	for _, model in ipairs({"old/one", "old/two", "fast", "new/org/model"}) do
+		local route = assert(router:resolve(model))
+		t:eq(route.channel.name, "new")
+		t:eq(route.model, "org/model")
+		t:eq(route.upstream_model, "effective")
+	end
+
+	to.enabled = false
+	state, errors = Catalog.fromRows(rows, aliases, redirects)
+	t:tdeq(errors, {})
+	t:eq(state.public_models["old/one"], true)
+	t:eq(Router({state = state}):resolve("old/one"), nil)
+
+	from.enabled, to.enabled = false, true
+	state, errors = Catalog.fromRows(rows, aliases, redirects)
+	t:tdeq(errors, {})
+	t:eq(state.public_models["old/one"], nil)
+	t:eq(Router({state = state}):resolve("fast"), nil)
+end
+
+---@param t testing.T
+function test.cross_channel_redirect_rejects_bad_endpoints_and_chains(t)
+	local native = subRow(3, "native", {"m"})
+	native.kind, native.config = "openai", {models = {"m"}}
+	local rows = {subRow(1, "a", {"m", "n"}), subRow(2, "b", {"m", "n"}), native}
+	for _, redirects in ipairs({false, {"b/m"}, {["a/m"] = true}, {["missing/m"] = "b/m"},
+		{["a/m"] = "b/missing"}, {["a/m"] = "fast"}, {["a/m"] = "a/m"}, {["a/m"] = "a/n"},
+		{["a/m"] = "native/m"}, {["a/m"] = "b/m", ["b/m"] = "a/n"},
+		{["a/m"] = "b/m", ["b/m"] = "a/m"},
+	}) do
+		---@cast redirects {[string]: string}
+		local _, errors = Catalog.fromRows(rows, {alias("fast", "b/m")}, redirects)
+		t:assert(#errors > 0)
+	end
+end
+
 return test

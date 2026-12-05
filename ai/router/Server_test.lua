@@ -7,6 +7,7 @@ local CosocketScheduler = require("web.luasocket.CosocketScheduler")
 local http_util = require("web.http.util")
 local McpServer = require("mcp.Server")
 local Server = require("ai.router.Server")
+local Management = require("ai.router.Management")
 local UsageMonitor = require("ai.router.UsageMonitor")
 local UsageRepo = require("ai.router.UsageRepo")
 local UsersRepo = require("ai.router.UsersRepo")
@@ -100,7 +101,7 @@ end
 ---@field providers_by_name {[string]: test.FakeProvider}
 ---@field user ai.router.UserRow
 
----@param opts {providers: {[string]: test.FakeProvider}}?
+---@param opts {providers: {[string]: test.FakeProvider}, cross_channel_redirects: {[string]: string}?}?
 ---@return test.Stack
 local function startStack(opts)
 	local storage = RouterDatabase(LjsqliteDatabase())
@@ -127,6 +128,7 @@ local function startStack(opts)
 		usage_repo = usage_repo,
 		monitor = monitor,
 		logger = function() end,
+		cross_channel_redirects = opts and opts.cross_channel_redirects,
 		provider_factory = function(channel)
 			return providers_by_name[channel.name]
 		end,
@@ -1322,6 +1324,50 @@ function test.real_chat_adapter_preserves_reasoning_usage_and_accounting_on_publ
 	t:eq(history[1].output_tokens, 63)
 	t:eq(history[1].input_tokens, 90)
 	t:eq(history[1].estimated_requests, 0)
+	stack.server:stop()
+	stack.storage:close()
+end
+---@param t testing.T
+function test.cross_channel_redirect_keeps_grants_and_accounts_on_target(t)
+	local from, to = "zai-1/glm-5.3", "openai-1/glm-5.3"
+	local old = fakeProvider({message = ok_message})
+	local target = fakeProvider({message = ok_message})
+	local stack = startStack({providers = {["zai-1"] = old, ["openai-1"] = target},
+		cross_channel_redirects = {[from] = to}})
+	stack.users:setGrants(stack.user.id, {from})
+	local response = request(t, stack, "/v1/models", nil, TOKEN)
+	t:eq(response.status, 200)
+	local models = json.decode(response.body).data
+	t:eq(#models, 1)
+	t:eq(models[1].id, from)
+	local path = "/v1/chat/completions"
+	response = request(t, stack, path, {model = from, messages = {}}, TOKEN)
+	t:eq(response.status, 200)
+	t:eq(json.decode(response.body).model, from)
+	t:eq(old.complete_count, 0)
+	t:eq(target.complete_count, 1)
+	t:eq(target.models[1], "glm-5.3")
+	local rows = stack.usage_repo:history(os.time()).rows
+	t:eq(#rows, 1)
+	t:eq(rows[1].model, from)
+	t:eq(rows[1].channel, "openai-1")
+	t:eq(request(t, stack, path, {model = to, messages = {}}, TOKEN).status, 404)
+
+	local management = Management({users_repo = stack.users, channels_repo = stack.channels,
+		models_repo = stack.models, usage_repo = stack.usage_repo, monitor = stack.monitor, server = stack.server})
+	t:eq(management:testChannel({id = 1, model = "glm-5.3"}).probe.ok, true)
+	t:eq(old.complete_count, 1)
+	t:eq(target.complete_count, 1)
+	local deleted, err = pcall(management.deleteChannel, management, {id = 2})
+	t:eq(deleted, false)
+	t:eq(err.management_error, "Invalid catalog: check channel config, limits, redirects, and alias targets.")
+	t:eq(stack.channels:get(2).name, "openai-1")
+
+	stack.channels:update(2, {enabled = false}, 1001)
+	stack.server:reload(stack.channels:list(), stack.models:list())
+	t:eq(request(t, stack, path, {model = from, messages = {}}, TOKEN).status, 503)
+	t:eq(old.complete_count, 1)
+	t:eq(target.complete_count, 1)
 	stack.server:stop()
 	stack.storage:close()
 end

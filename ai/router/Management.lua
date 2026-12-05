@@ -169,8 +169,8 @@ end
 
 ---@param channels ai.router.ChannelRow[]
 ---@param models ai.router.ModelRow[]
-local function validateCatalog(channels, models)
-	local _, errors = Catalog.fromRows(channels, models)
+function Management:validateCatalog(channels, models)
+	local _, errors = Catalog.fromRows(channels, models, self.server.inference.cross_channel_redirects)
 	-- Catalog diagnostics may contain operator-supplied values; never reflect them.
 	check(#errors == 0, "Invalid catalog: check channel config, limits, redirects, and alias targets.")
 end
@@ -349,7 +349,7 @@ function Management:saveChannel(args)
 	check(row.kind and row.config, "Creating a channel requires name, kind, and config.")
 	local duplicate = self.channels_repo:findByName(row.name)
 	check(not duplicate or duplicate.id == args.id, "Channel name already exists.")
-	validateCatalog(replace(self.channels_repo:list(), args.id, row), self.models_repo:list())
+	self:validateCatalog(replace(self.channels_repo:list(), args.id, row), self.models_repo:list())
 	local saved
 	if existing then
 		saved = self.channels_repo:update(args.id, row, self.get_time())
@@ -368,7 +368,7 @@ end
 ---@return {deleted_id: integer}
 function Management:deleteChannel(args)
 	self:editableChannel(args.id)
-	validateCatalog(replace(self.channels_repo:list(), args.id), self.models_repo:list())
+	self:validateCatalog(replace(self.channels_repo:list(), args.id), self.models_repo:list())
 	self.channels_repo:delete(args.id)
 	self.oauth_repo:delete(args.id)
 	return {deleted_id = args.id}
@@ -385,7 +385,7 @@ function Management:saveModel(args)
 	check(row.name and row.target, "Creating an alias requires name and target.")
 	local duplicate = self.models_repo:findByName(row.name)
 	check(not duplicate or duplicate.id == args.id, "Model name already exists.")
-	validateCatalog(self.channels_repo:list(), replace(self.models_repo:list(), args.id, row))
+	self:validateCatalog(self.channels_repo:list(), replace(self.models_repo:list(), args.id, row))
 	local saved = existing and self.models_repo:update(args.id, row, self.get_time())
 		or self.models_repo:create(row.name, row.target, row.description, self.get_time())
 	return {model = saved}
@@ -437,7 +437,7 @@ function Management:testChannel(args)
 	end
 	check(not self.active_probes[row.id], "A test is already running for this channel.")
 	local public_model = row.name .. "/" .. args.model
-	local candidate = self.server.inference.router:resolve(public_model)
+	local candidate = self.server.inference.router:resolveConcrete(public_model)
 	check(candidate and candidate.channel.id == row.id, "Select a configured model on this channel.")
 	local provider = self.server.inference.providers[row.id]
 	local native = row.kind == "openai"

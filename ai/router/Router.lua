@@ -25,14 +25,23 @@ end
 ---@return string?
 function Router:resolveModel(public_model)
 	local target = self.state.alias_models[public_model] or public_model
-	if self.state.concrete_models[target] then return target end
+	if not self.state.concrete_models[target] then return end
+	local redirected = self.state.cross_channel_redirects[target]
+	if redirected and not self.state.public_models[target] then return end
+	return redirected or target
 end
 
 ---@param public_model string
 ---@return ai.router.Candidate?
 function Router:resolve(public_model)
 	local target = self:resolveModel(public_model)
-	if not target then return end
+	if target then return self:resolveConcrete(target) end
+end
+
+-- Explicit channel probes bypass aliases and cross-channel redirects.
+---@param target string
+---@return ai.router.Candidate?
+function Router:resolveConcrete(target)
 	local name, model = target:match("^([^/]+)/(.+)$")
 	for _, channel in ipairs(self.state.channels) do
 		if channel.name == name and channel.enabled and channel.models[model] then
