@@ -179,6 +179,8 @@ function test.cross_channel_redirect_mcp_lifecycle(t)
 			config = {base_url = "http://localhost/v1", models = {"old"}}}).channel
 		local target = call(client, "save_channel", {name = "target", kind = "openai_compat",
 			config = {base_url = "http://localhost/v1", models = {"first", "second"}}}).channel
+		call(client, "save_channel", {name = "middle", kind = "openai_compat", enabled = false,
+			config = {base_url = "http://localhost/v1", models = {"next"}}})
 		local saved = call(client, "save_model", {name = "legacy/old", target = "target/first"})
 		t:tdeq(saved.operation, {persistence = "committed", reload = "applied"})
 		local redirect = saved.model
@@ -189,13 +191,22 @@ function test.cross_channel_redirect_mcp_lifecycle(t)
 		t:tdeq(listed.public_models, {"legacy/old", "target/first", "target/second"})
 		t:eq(stack.server.inference.router:resolve("legacy/old").model, "first")
 
-		call(client, "save_model", {id = redirect.id, target = "target/second"})
+		call(client, "save_model", {id = redirect.id, target = "middle/next"})
+		t:eq(stack.server.inference.router:resolve("legacy/old"), nil)
+		local hop = call(client, "save_model", {name = "middle/next", target = "target/second"}).model
 		call(client, "reload_catalog", {})
+		t:eq(stack.server.inference.router:resolve("legacy/old").model, "second")
+		t:eq(call(client, "list_models").redirects[1].target, "middle/next")
+		local cycle = assert(client:callTool("router_save_model", {id = hop.id, target = "legacy/old"}))
+		t:eq(cycle.isError, true)
+		t:eq(stack.models:get(hop.id).target, "target/second")
 		t:eq(stack.server.inference.router:resolve("legacy/old").model, "second")
 		for _, id in ipairs({legacy.id, target.id}) do
 			local rejected = assert(client:callTool("router_delete_channel", {id = id}))
 			t:eq(rejected.isError, true)
 		end
+		call(client, "delete_model", {id = hop.id})
+		t:eq(stack.server.inference.router:resolve("legacy/old"), nil)
 		call(client, "delete_model", {id = redirect.id})
 		t:eq(stack.server.inference.router:resolve("legacy/old"), nil)
 		t:eq(#call(client, "list_models").redirects, 0)

@@ -189,17 +189,30 @@ function test.cross_channel_redirect_preserves_public_names_and_applies_target_r
 end
 
 ---@param t testing.T
-function test.cross_channel_redirect_rejects_bad_endpoints_and_chains(t)
+function test.cross_channel_redirect_rejects_bad_endpoints_and_cycles(t)
 	local native = subRow(3, "native", {"m"})
 	native.kind, native.config = "openai", {models = {"m"}}
 	local rows = {subRow(1, "a", {"m", "n"}), subRow(2, "b", {"m", "n"}), native}
 	for _, redirects in ipairs({{alias("missing/m", "b/m")}, {alias("a/m", "b/missing")},
 		{alias("a/m", "fast")}, {alias("a/m", "a/m")}, {alias("a/m", "a/n")}, {alias("a/m", "native/m")},
-		{alias("a/m", "b/m"), alias("b/m", "a/n")}, {alias("a/m", "b/m"), alias("b/m", "a/m")},
+		{alias("a/n", "b/m"), alias("a/m", "b/m"), alias("b/m", "a/m")},
 	}) do
 		table.insert(redirects, alias("fast", "b/m"))
 		local _, errors = Catalog.fromRows(rows, redirects)
 		t:assert(#errors > 0)
+	end
+end
+
+---@param t testing.T
+function test.cross_channel_redirect_resolves_shared_chains(t)
+	local rows = {subRow(1, "a", {"m", "n", "terminal"}), subRow(2, "b", {"m", "n"})}
+	local models = {alias("b/n", "a/terminal"), alias("a/m", "b/m"), alias("b/m", "a/n"),
+		alias("a/n", "b/n"), alias("fast", "b/m"), alias("quick", "a/m")}
+	local state, errors = Catalog.fromRows(rows, models)
+	t:tdeq(errors, {})
+	local router = Router({state = state})
+	for _, name in ipairs({"a/m", "b/m", "a/n", "b/n", "fast", "quick", "a/terminal"}) do
+		t:eq(router:resolveModel(name), "a/terminal")
 	end
 end
 

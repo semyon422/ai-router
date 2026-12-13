@@ -14,7 +14,7 @@
 ---@class ai.router.CatalogState
 ---@field channels ai.router.ChannelState[] ordered by id
 ---@field alias_models {[string]: string} aliases to concrete model names
----@field cross_channel_redirects {[string]: string} qualified source to qualified target
+---@field cross_channel_redirects {[string]: string} qualified source to terminal qualified target
 ---@field concrete_models {[string]: boolean} union of every channel's models, including disabled
 ---@field public_models {[string]: boolean} aliases, redirect sources, and enabled channels' models
 
@@ -291,6 +291,36 @@ local default_usage_source = {
 	openai_compat = "local",
 }
 
+-- Flatten chains once per build. A visited node without a cached terminal
+-- is on the current path; a cached terminal lets us reuse a resolved path.
+---@param redirects {[string]: string}
+---@param errors string[]
+---@return {[string]: string} terminals
+local function resolveRedirects(redirects, errors)
+	---@type {[string]: string}
+	local terminals = {}
+	---@type {[string]: boolean}
+	local visited = {}
+	for source in pairs(redirects) do
+		local path = {}
+		local target = source
+		while redirects[target] and not terminals[target] do
+			if visited[target] then
+				fail("model " .. target, errors, "redirect cycle is not supported")
+				return {}
+			end
+			visited[target] = true
+			path[#path + 1] = target
+			target = redirects[target]
+		end
+		local terminal = terminals[target] or target
+		for _, name in ipairs(path) do
+			terminals[name] = terminal
+		end
+	end
+	return terminals
+end
+
 ---@param channel_rows ai.router.ChannelRow[]
 ---@param model_rows ai.router.ModelRow[]
 ---@return ai.router.CatalogState state
@@ -326,18 +356,12 @@ function Catalog.fromRows(channel_rows, model_rows)
 		end
 	end
 
-	-- Qualified custom names are redirects; collect them first so validation
-	-- can detect redirect chains regardless of row order.
-	---@type {[string]: boolean}
-	local redirect_names = {}
-	for _, row in ipairs(model_rows) do
-		if row.name:find("/", 1, true) then redirect_names[row.name] = true end
-	end
-
+	---@type {[string]: string}
+	local redirects = {}
 	for _, row in ipairs(model_rows) do
 		local name, target = row.name, row.target
 		local label = "model " .. name
-		local redirect = redirect_names[name]
+		local redirect = name:find("/", 1, true) ~= nil
 		if #name < 1 or #name > (redirect and 193 or 128) then
 			fail(label, errors, "invalid model name length")
 		elseif type(target) ~= "string" or #target > 193 or not owners[target] then
@@ -351,13 +375,12 @@ function Catalog.fromRows(channel_rows, model_rows)
 			fail(label, errors, "redirect source and target must be on different channels")
 		elseif (owners[name].kind == "openai") ~= (owners[target].kind == "openai") then
 			fail(label, errors, "redirect source and target must use the same protocol")
-		elseif redirect_names[target] then
-			fail(label, errors, "redirect chains and cycles are not supported")
 		else
-			state.cross_channel_redirects[name] = target
+			redirects[name] = target
 			state.public_models[name] = true
 		end
 	end
+	state.cross_channel_redirects = resolveRedirects(redirects, errors)
 
 	table.sort(channel_states, function(a, b)
 		return a.id < b.id

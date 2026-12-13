@@ -1327,12 +1327,17 @@ function test.real_chat_adapter_preserves_reasoning_usage_and_accounting_on_publ
 	stack.storage:close()
 end
 ---@param t testing.T
-function test.cross_channel_redirect_keeps_grants_and_accounts_on_target(t)
-	local from, to = "zai-1/glm-5.3", "openai-1/glm-5.3"
+function test.cross_channel_redirect_chain_keeps_grants_and_accounts_on_target(t)
+	local from, via, to = "zai-1/glm-5.3", "middle/relay", "openai-1/glm-5.3"
 	local old = fakeProvider({message = ok_message})
 	local target = fakeProvider({message = ok_message})
 	local stack = startStack({providers = {["zai-1"] = old, ["openai-1"] = target}})
-	stack.models:create(from, to, nil, 1000)
+	local middle = stack.channels:create("middle", "openai_compat", {
+		base_url = "http://localhost/v1", models = {"relay"},
+	}, {}, 1000)
+	stack.channels:update(middle.id, {enabled = false}, 1001)
+	stack.models:create(from, via, nil, 1000)
+	stack.models:create(via, to, nil, 1000)
 	stack.channels:update(1, {enabled = false}, 1001)
 	stack.server:reload(stack.channels:list(), stack.models:list())
 	stack.users:setGrants(stack.user.id, {from})
