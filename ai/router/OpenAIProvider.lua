@@ -49,8 +49,10 @@ function OpenAIProvider.createAuth(options)
 	return SubscriptionAuth({
 		scheduler = options.scheduler,
 		credentials = credentials,
-		save_credentials = function()
-			options.oauth_repo:save(options.channel_id, generation, credentials)
+		save_credentials = function(next_credentials)
+			local ok, code = options.oauth_repo:save(options.channel_id, generation, next_credentials)
+			if not ok then print("OAuth credential save failed: " .. code) end
+			return ok, code
 		end,
 		open_url = function() return true end,
 		request = options.request,

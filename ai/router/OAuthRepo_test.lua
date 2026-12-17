@@ -34,10 +34,10 @@ function test.stale_refresh_cannot_recreate_or_overwrite_reused_channel_credenti
 	repo:create(1)
 	local old = repo:get(1)
 	repo:delete(1)
-	t:has_error(function() repo:save(1, old.generation, old) end)
+	t:tdeq({repo:save(1, old.generation, old)}, {false, "owner_changed"})
 	repo:create(1)
 	t:ne(repo:get(1).generation, old.generation)
-	t:has_error(function() repo:save(1, old.generation, old) end)
+	t:tdeq({repo:save(1, old.generation, old)}, {false, "owner_changed"})
 	t:eq(repo:get(1).refresh_token, "")
 	storage:close()
 end

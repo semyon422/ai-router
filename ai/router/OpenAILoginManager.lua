@@ -96,6 +96,12 @@ function OpenAILoginManager:start(channel)
 				entry.state.verification_url = code.verification_url
 				entry.state.user_code = code.user_code
 				entry.state.expires_at = self.get_time() + entry.auth.device_login_timeout
+			end, function(code, verifier, redirect_uri)
+				local result, err = entry.guard:run(function()
+					return entry.auth:exchangeAuthorizationCode(code, verifier, redirect_uri)
+				end)
+				if not result then return false, err end
+				return result[2], result[3]
 			end)
 		end)
 		-- Never render upstream token responses, exception text, or credentials.

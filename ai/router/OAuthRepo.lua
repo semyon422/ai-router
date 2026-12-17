@@ -32,6 +32,8 @@ end
 ---@param channel_id integer
 ---@param generation string
 ---@param credentials openai.SubscriptionCredentials
+---@return boolean
+---@return "write_failed"|"owner_changed"|nil
 function OAuthRepo:save(channel_id, generation, credentials)
 	assert(type(credentials.access_token) == "string" and type(credentials.refresh_token) == "string"
 		and type(credentials.account_id) == "string" and type(credentials.expires_at) == "number"
@@ -41,8 +43,9 @@ function OAuthRepo:save(channel_id, generation, credentials)
 			refresh_token = credentials.refresh_token, expires_at = credentials.expires_at, account_id = credentials.account_id},
 			{channel_id = channel_id, generation = generation})
 	end)
-	assert(ok, "OAuth credential write failed")
-	assert(#rows == 1, "OAuth credential owner has changed")
+	if not ok then return false, "write_failed" end
+	if #rows ~= 1 then return false, "owner_changed" end
+	return true
 end
 
 ---@param channel_id integer
