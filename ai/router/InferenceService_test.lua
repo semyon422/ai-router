@@ -127,12 +127,15 @@ function test.read_and_response_exceptions_always_finalize(t)
 			req.receive = function() error("PRIVATE-READ") end
 		else
 			res.send = function() error("PRIVATE-WRITE") end
-		end
-		t:eq(service:process(req, res, user, "chat_completions"), 500)
+		end		t:eq(service:process(req, res, user, "chat_completions"), 500)
 		t:eq(next(service.active_requests), nil)
 		t:eq(#state.rows, 1)
 		t:eq(state.rows[1].error_code, "internal_error")
 		t:eq(json.encode(res.chunks):find("PRIVATE", 1, true), nil)
+		-- The real exception is logged server-side, sanitized, so operators can
+		-- see what crashed instead of a bare 500.
+		t:assert(state.logs[1] and state.logs[1]:find("inference internal error", 1, true))
+		t:assert(state.logs[1]:find("PRIVATE-" .. fail:upper(), 1, true))
 		t:eq(#state.aggregates, fail == "read" and 0 or 1)
 		t:eq(state.details[1].data.request_state, fail == "read" and "partial" or "complete")
 	end
@@ -227,6 +230,38 @@ function test.invalid_and_unread_bodies_keep_honest_capture_states(t)
 	t:eq(service:process(req, res, user, "chat_completions"), 413)
 	t:eq(state.details[2].data.request_state, "not_read")
 	t:eq(state.details[2].data.request_body, "")
+end
+
+---@param t testing.T
+function test.upstream_failures_log_real_status_and_masked_client_body(t)
+	for _, stream in ipairs({false, true}) do
+		local service, state, user = fixture()
+		service.providers[1] = {
+			complete = function()
+				return nil, "PRIVATE-TRANSPORT", {status = 502, message = "PRIVATE-UPSTREAM-MSG",
+					type = "upstream_error", code = "PRIVATE-CODE", request_id = "req-1"}
+			end,
+			completeStream = function()
+				return nil, "PRIVATE-TRANSPORT", {status = 502, message = "PRIVATE-UPSTREAM-MSG",
+					type = "upstream_error", code = "PRIVATE-CODE", request_id = "req-1"}
+			end,
+		}
+		local req, res = request(stream)
+		local status = service:process(req, res, user, "chat_completions")
+		t:eq(status, 502)
+		-- The numeric upstream status and request_id are NOT surfaced to the client
+		-- (only message/type/code are); the log additionally records them.
+		t:eq(table.concat(res.chunks):find("req-1", 1, true), nil)
+		local line
+		for _, entry in ipairs(state.logs) do
+			if entry:find("inference upstream failure", 1, true) then line = entry end
+		end
+		t:assert(line)
+		t:assert(line:find("status=502", 1, true))
+		t:assert(line:find("code=PRIVATE-CODE", 1, true))
+		t:assert(line:find("request_id=req-1", 1, true))
+		t:assert(line:find("upstream_model=mock", 1, true))
+	end
 end
 
 return test

@@ -15,6 +15,38 @@ local sendEvent = ResponseWriter.sendEvent
 local startEventStream = ResponseWriter.startEventStream
 local sendResponseEvent = ResponseWriter.sendResponseEvent
 
+-- Server-side diagnostics for failed requests. Untrusted upstream/exceptions
+-- text is sanitized (control chars removed, whitespace collapsed, length capped)
+-- so one log line stays readable and never carries payload control codes. This
+-- never reaches the client or the persisted request details.
+---@param value any
+---@return string
+local function diagnostic(value)
+	if type(value) ~= "string" or value == "" then return "-" end
+	value = value:gsub("[%c\127]", " ")
+	value = value:gsub("%s+", " ")
+	if #value > 300 then value = value:sub(1, 300) end
+	return value
+end
+
+-- One line per failed upstream attempt: the real status/code/message that the
+-- generic 502 previously hid. `err` carries transport/deadline reasons when no
+-- HTTP status exists; `provider_error` carries upstream HTTP failures.
+---@param self ai.router.InferenceService
+---@param protocol string
+---@param public_model string
+---@param candidate ai.router.Candidate
+---@param err string?
+---@param provider_error {[string]: any}?
+local function logUpstreamFailure(self, protocol, public_model, candidate, err, provider_error)
+	self.logger(("inference upstream failure: protocol=%s model=%s channel=%s upstream_model=%s status=%s code=%s request_id=%s message=%s")
+		:format(protocol, public_model, candidate.channel.name, candidate.upstream_model,
+			tostring(provider_error and provider_error.status or "-"),
+			diagnostic(provider_error and provider_error.code),
+			diagnostic(provider_error and provider_error.request_id),
+			diagnostic((provider_error and provider_error.message) or err)))
+end
+
 -- Shared inference execution for authenticated API and browser requests.
 -- Owns catalog/provider state, per-user limits, streaming and final accounting;
 -- it does not own a listener, HTTP routes, authentication or session cookies.
@@ -199,6 +231,7 @@ local function attempt(self, res, request, public_model, candidate, completion_i
 		if not ok then message, err = nil, "upstream request failed" end
 		if not message then
 			metrics:providerError(err, provider_error)
+			logUpstreamFailure(self, "chat_completions", public_model, candidate, err, provider_error)
 			local status = provider_error and provider_error.status
 			return {
 				status_code = status or 502,
@@ -255,6 +288,7 @@ local function attempt(self, res, request, public_model, candidate, completion_i
 		if downstream_closed then
 			return {status_code = 499, downstream_closed = true}
 		end
+		logUpstreamFailure(self, "chat_completions", public_model, candidate, err, provider_error)
 		if committed or res.headers_sent then
 			local error_body = provider_error or {
 				message = "upstream request failed",
@@ -349,6 +383,7 @@ local function attemptResponse(self, res, request, public_model, candidate, sess
 	if downstream_closed then return {status_code = 499, downstream_closed = true} end
 	if not response then
 		metrics:providerError(err, provider_error)
+		logUpstreamFailure(self, "responses", public_model, candidate, err, provider_error)
 		local error_body = provider_error or {message = "upstream request failed", type = "upstream_error", code = "upstream_error"}
 		local status = error_body.status
 		---@type ai.router.AttemptResult
@@ -597,7 +632,7 @@ function InferenceService:process(req, res, user, protocol, metrics)
 	end
 	context.capture = RequestCapture()
 	context.capture:attach(res)
-	local ok = pcall(function()
+	local ok, boundary_err = pcall(function()
 		if not self:consumeRateLimit(context.user_key, user.max_rpm) then
 			context.status = 429
 			res.headers:set("Retry-After", 60)
@@ -625,6 +660,9 @@ function InferenceService:process(req, res, user, protocol, metrics)
 	if not ok then
 		context.status = 500
 		metrics.error_code = "internal_error"
+		-- Surface the real exception server-side; it never reaches the client.
+		self.logger(("inference internal error: protocol=%s path=%s admitted=%s error=%s")
+			:format(protocol, context.request_path, tostring(context.admitted == true), diagnostic(tostring(boundary_err))))
 		-- Never expose exception text or replace committed SSE with JSON.
 		pcall(function()
 			if res.headers_sent then
